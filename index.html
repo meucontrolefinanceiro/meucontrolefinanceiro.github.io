@@ -223,6 +223,11 @@ body{font-size:14px;background:var(--bg);line-height:1.45}header{background:line
 <div class="panel"><h2>Segurança e acesso</h2>
 <p class="muted">Proteja o acesso ao aplicativo neste aparelho. O PIN é usado como alternativa de desbloqueio.</p>
 <div id="securityStatus" class="notice"></div>
+<div id="biometricStatus" class="notice" style="margin-top:10px">Biometria não configurada.</div>
+<button class="btn primary" type="button" onclick="registerBiometric()">🙂 Configurar biometria do aparelho</button>
+<button class="btn" type="button" onclick="removeBiometric()">Remover biometria</button>
+<p class="muted">A biometria usa o autenticador do próprio aparelho (Face ID, impressão digital ou método biométrico compatível). O recurso depende do navegador e de uma conexão HTTPS. O PIN continua disponível como alternativa.</p>
+<hr>
 <label>PIN de acesso</label><input id="securityPin" type="password" inputmode="numeric" maxlength="8" placeholder="4 a 8 números" autocomplete="new-password">
 <label>Confirmação do PIN</label><input id="securityPin2" type="password" inputmode="numeric" maxlength="8" placeholder="Digite novamente" autocomplete="new-password">
 <button class="btn primary" type="button" onclick="setSecurityPin()">Salvar/alterar PIN</button>
@@ -237,10 +242,10 @@ body{font-size:14px;background:var(--bg);line-height:1.45}header{background:line
 <p class="muted">Por segurança, o PIN não é incluído nos backups. Os backups guardam somente os dados financeiros.</p>
 </div></section>
 <section id="backup" class="hidden"><div class="panel"><h2>Backup e recuperação</h2><p>Faça um backup completo dos dados deste aparelho. O arquivo é salvo em formato JSON. No iPhone, ao tocar em <b>Exportar backup</b>, você poderá escolher onde guardar o arquivo, inclusive em <b>Arquivos</b> e, se disponível no aparelho, no <b>Google Drive</b>.</p><div id="backupInfo" class="notice"></div><div class="backup-actions"><button class="backup-action export" type="button" onclick="exportData()">📤 Exportar backup</button><button class="backup-action file" type="button" onclick="$('restoreFile').click()">📂 Restaurar backup de um arquivo</button><button class="backup-action auto" type="button" onclick="restoreAutoBackup()">♻️ Restaurar última cópia automática</button><button class="backup-action update" type="button" onclick="updateAppVersion()">🔄 Atualizar versão do aplicativo</button></div><input class="backup-file-input" type="file" id="restoreFile" accept=".json,application/json"><p class="muted backup-help">Para restaurar um arquivo, toque em <b>Restaurar backup de um arquivo</b> e escolha o backup .json salvo anteriormente. Antes da restauração, o aplicativo cria automaticamente uma cópia de segurança local dos dados atuais.</p><div class="notice" style="margin-top:10px"><strong>🔄 Atualização:</strong> ao tocar em Atualizar versão, o aplicativo cria uma cópia automática dos dados deste navegador e recarrega a página tentando buscar o arquivo mais recente publicado. Para maior segurança, exporte também um backup em arquivo antes de atualizar. O botão não permite manter versões antigas instaladas; ele recarrega a versão que estiver publicada no site.</div><div class="notice" style="margin-top:10px"><strong>🔐 Migração segura:</strong> versões futuras podem migrar os dados em etapas. Antes de uma migração de estrutura, o aplicativo cria uma cópia automática dos dados atuais.</div><div class="notice" style="margin-top:10px"><strong>📱 Atenção no iPhone:</strong> o acesso pelo ícone da Tela de Início e o acesso pelo Safari usam armazenamentos separados. Para levar os mesmos dados de um para o outro, use o backup.</div></div></section>
-<footer>Versão 82</footer>
+<footer>Versão 83</footer>
 </main>
 <script>
-const KEY='mcf_data_v2';const LAST='mcf_last_box';const DRAFT='mcf_tx_draft_v1';const SEC='mcf_security_v1';const LOCK='mcf_lock_timeout';const SECSESSION='mcf_security_session_lock';const AUTO='mcf_autobackup_v1';const APP_VERSION=82;const SCHEMA=12;const DEFAULT_BOXES=[];let data={boxes:[],tx:[]};let editingId=null;let dataLoadWarning='';
+const KEY='mcf_data_v2';const LAST='mcf_last_box';const DRAFT='mcf_tx_draft_v1';const SEC='mcf_security_v1';const LOCK='mcf_lock_timeout';const SECSESSION='mcf_security_session_lock';const AUTO='mcf_autobackup_v1';const APP_VERSION=83;const SCHEMA=12;const DEFAULT_BOXES=[];let data={boxes:[],tx:[]};let editingId=null;let dataLoadWarning='';
 function cloneData(v){return JSON.parse(JSON.stringify(v))}
 // Compara nomes ignorando acentos, maiúsculas/minúsculas e espaços repetidos, sem alterar o texto salvo.
 function compareKey(value){return String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('pt-BR').replace(/\s+/g,' ').trim()}
@@ -457,15 +462,63 @@ function previewInstallments(){
 
 
 
+// Biometria local via WebAuthn. A chave privada permanece no autenticador do aparelho;
+// a chave pública é guardada localmente para validar a assinatura sem servidor externo.
+function b64u(bytes){let bin='';for(const x of new Uint8Array(bytes))bin+=String.fromCharCode(x);return btoa(bin).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function fromB64u(s){s=String(s||'').replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';const bin=atob(s);return Uint8Array.from(bin,c=>c.charCodeAt(0))}
+function randomChallenge(){const a=new Uint8Array(32);crypto.getRandomValues(a);return a}
+function cborDecode(buf){const b=buf instanceof Uint8Array?buf:new Uint8Array(buf);let o=0;function len(ai){if(ai<24)return ai;if(ai===24)return b[o++];if(ai===25){const n=(b[o]<<8)|b[o+1];o+=2;return n}if(ai===26){const n=(b[o]*16777216)+(b[o+1]<<16)+(b[o+2]<<8)+b[o+3];o+=4;return n}throw Error('Formato CBOR não suportado')}function item(){const h=b[o++],major=h>>5,ai=h&31;if(major===0)return len(ai);if(major===1)return -1-len(ai);if(major===2){const n=len(ai),v=b.slice(o,o+n);o+=n;return v}if(major===3){const n=len(ai),v=new TextDecoder().decode(b.slice(o,o+n));o+=n;return v}if(major===4){const n=len(ai),a=[];for(let i=0;i<n;i++)a.push(item());return a}if(major===5){const n=len(ai),m=new Map();for(let i=0;i<n;i++)m.set(item(),item());return m}if(major===7){if(ai===20)return false;if(ai===21)return true;if(ai===22)return null}throw Error('Tipo CBOR não suportado')}return item()}
+function readAuthenticatorFlags(authData){if(authData.length<37)throw Error('Dados do autenticador incompletos.');return authData[32]}
+function parseCosePublicKey(authData){if(authData.length<55)throw Error('Cadastro biométrico incompleto.');const idLen=(authData[53]<<8)|authData[54],start=55+idLen;if(start>=authData.length)throw Error('Chave biométrica não encontrada.');const cose=cborDecode(authData.slice(start));if(!(cose instanceof Map)||cose.get(1)!==2||cose.get(3)!==-7||cose.get(-1)!==1)throw Error('Este autenticador não ofereceu uma chave compatível (ES256).');const x=cose.get(-2),y=cose.get(-3);if(!(x instanceof Uint8Array)||!(y instanceof Uint8Array))throw Error('Chave pública inválida.');return {kty:'EC',crv:'P-256',x:b64u(x),y:b64u(y),ext:true}}
+function derToRaw(sig){const b=new Uint8Array(sig);if(b.length===64)return b;if(b[0]!==0x30)throw Error('Assinatura biométrica inválida.');let i=2;if(b[1]&0x80)i=2+(b[1]&0x7f);if(b[i++]!==0x02)throw Error('Assinatura inválida.');let rl=b[i++],r=b.slice(i,i+rl);i+=rl;if(b[i++]!==0x02)throw Error('Assinatura inválida.');let sl=b[i++],ss=b.slice(i,i+sl);while(r.length>32&&r[0]===0)r=r.slice(1);while(ss.length>32&&ss[0]===0)ss=ss.slice(1);const out=new Uint8Array(64);out.set(r.slice(-32),32-Math.min(32,r.length));out.set(ss.slice(-32),64-Math.min(32,ss.length));return out}
+async function validateClientData(raw,expectedType,challenge){const d=JSON.parse(new TextDecoder().decode(raw));if(d.type!==expectedType||d.challenge!==b64u(challenge)||d.origin!==location.origin)throw Error('A autenticação não corresponde a este acesso.');return d}
+async function registerBiometric(){
+ try{
+  if(!security.enabled){alert('Configure primeiro um PIN. Ele continuará sendo sua alternativa de acesso.');return}
+  if(!window.isSecureContext||!window.PublicKeyCredential||!navigator.credentials){alert('Este navegador não oferece biometria compatível neste endereço. Use o aplicativo em HTTPS e mantenha o PIN.');return}
+  const challenge=randomChallenge(),userId=randomChallenge().slice(0,16),rpId=location.hostname;
+  const cred=await navigator.credentials.create({publicKey:{challenge,rp:{name:'Meu Controle Financeiro',id:rpId},user:{id:userId,name:'usuario-mcf',displayName:'Meu Controle Financeiro'},pubKeyCredParams:[{type:'public-key',alg:-7}],authenticatorSelection:{authenticatorAttachment:'platform',residentKey:'discouraged',userVerification:'required'},attestation:'none',timeout:60000}});
+  if(!cred)throw Error('O cadastro biométrico foi cancelado.');
+  await validateClientData(cred.response.clientDataJSON,'webauthn.create',challenge);
+  const att=cborDecode(cred.response.attestationObject),authData=att instanceof Map?att.get('authData'):null;
+  if(!(authData instanceof Uint8Array))throw Error('Não foi possível ler o autenticador.');
+  const flags=readAuthenticatorFlags(authData);if(!(flags&1)||!(flags&4))throw Error('O aparelho não confirmou a verificação biométrica.');
+  const publicKey=parseCosePublicKey(authData);
+  security.biometric={credentialId:b64u(cred.rawId),publicKey,rpId,origin:location.origin,alg:-7};
+  localStorage.setItem(SEC,JSON.stringify(security));renderSecurityStatus();alert('Biometria configurada! Na próxima vez que o aplicativo bloquear, você poderá usar a biometria ou o PIN.');
+ }catch(e){console.error('Falha ao configurar biometria:',e);alert('Não foi possível configurar a biometria. '+(e&&e.message?e.message:'Verifique o suporte do aparelho e do navegador.')+' O PIN continua funcionando normalmente.')}
+}
+function removeBiometric(){if(!security.biometric){alert('Não há biometria configurada.');return}if(confirm('Remover a biometria deste aparelho? O PIN continuará ativo.')){delete security.biometric;localStorage.setItem(SEC,JSON.stringify(security));renderSecurityStatus();if(locked)showLockScreen()}}
+async function unlockWithBiometric(){
+ const cfg=security.biometric;if(!cfg){const m=document.getElementById('lockError');if(m)m.textContent='Configure a biometria nas opções de Segurança.';return}
+ try{
+  const challenge=randomChallenge(),id=fromB64u(cfg.credentialId);
+  const cred=await navigator.credentials.get({publicKey:{challenge,rpId:cfg.rpId,allowCredentials:[{type:'public-key',id}],userVerification:'required',timeout:60000}});
+  if(!cred)throw Error('Autenticação cancelada.');
+  await validateClientData(cred.response.clientDataJSON,'webauthn.get',challenge);
+  if(b64u(cred.rawId)!==cfg.credentialId)throw Error('Credencial não reconhecida.');
+  const authData=new Uint8Array(cred.response.authenticatorData),flags=readAuthenticatorFlags(authData);
+  if(!(flags&1)||!(flags&4))throw Error('O aparelho não confirmou a verificação biométrica.');
+  const expectedRp=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(cfg.rpId));
+  const rpHash=authData.slice(0,32);if(b64u(rpHash)!==b64u(expectedRp))throw Error('Autenticador de outro endereço.');
+  const clientHash=new Uint8Array(await crypto.subtle.digest('SHA-256',cred.response.clientDataJSON));
+  const signed=new Uint8Array(authData.length+clientHash.length);signed.set(authData);signed.set(clientHash,authData.length);
+  const key=await crypto.subtle.importKey('jwk',cfg.publicKey,{name:'ECDSA',namedCurve:'P-256'},false,['verify']);
+  const ok=await crypto.subtle.verify({name:'ECDSA',hash:'SHA-256'},key,derToRaw(cred.response.signature),signed);
+  if(!ok)throw Error('A assinatura biométrica não pôde ser validada.');
+  locked=false;lastActivity=Date.now();localStorage.setItem('mcf_security_last_activity',String(lastActivity));localStorage.removeItem(SECSESSION);hideLockScreen();
+ }catch(e){console.error('Falha no desbloqueio biométrico:',e);const m=document.getElementById('lockError');if(m)m.textContent=(e&&e.message?e.message:'Não foi possível usar a biometria.')+' Tente novamente ou use o PIN.'}
+}
+
 async function hashPin(pin){const b=new TextEncoder().encode(pin);const h=await crypto.subtle.digest('SHA-256',b);return [...new Uint8Array(h)].map(x=>x.toString(16).padStart(2,'0')).join('')}
 async function setSecurityPin(){
  const a=$('securityPin').value.trim(),b=$('securityPin2').value.trim();
  if(!/^\d{4,8}$/.test(a)||a!==b){alert('Digite o mesmo PIN numérico de 4 a 8 números nos dois campos.');return}
- security={enabled:true,hash:await hashPin(a)};localStorage.setItem(SEC,JSON.stringify(security));$('securityPin').value='';$('securityPin2').value='';renderSecurityStatus();alert('PIN de acesso salvo.')
+ security={...security,enabled:true,hash:await hashPin(a)};localStorage.setItem(SEC,JSON.stringify(security));$('securityPin').value='';$('securityPin2').value='';renderSecurityStatus();alert('PIN de acesso salvo.')
 }
-function removeSecurityPin(){if(!security.enabled){alert('Não há PIN configurado.');return}if(confirm('Remover o PIN de acesso?')){security={enabled:false,hash:''};localStorage.setItem(SEC,JSON.stringify(security));renderSecurityStatus()}}
+function removeSecurityPin(){if(!security.enabled){alert('Não há PIN configurado.');return}if(security.biometric){alert('Antes de remover o PIN, remova a biometria. O PIN é mantido como alternativa de acesso.');return}if(confirm('Remover o PIN de acesso?')){security={enabled:false,hash:''};localStorage.setItem(SEC,JSON.stringify(security));renderSecurityStatus()}}
 function saveLockTimeout(){lockTimeout=Number($('lockTimeout').value||0);localStorage.setItem(LOCK,String(lockTimeout));lastActivity=Date.now();localStorage.setItem('mcf_security_last_activity',String(lastActivity));alert('Preferência de bloqueio salva.')}
-function renderSecurityStatus(){$('securityStatus').textContent=security.enabled?'PIN de acesso ativado.':'PIN de acesso desativado.';$('lockTimeout').value=String(lockTimeout)}
+function renderSecurityStatus(){$('securityStatus').textContent=security.enabled?'PIN de acesso ativado.':'PIN de acesso desativado.';const b=$('biometricStatus');if(b)b.textContent=security.biometric?'Biometria configurada neste aparelho.':'Biometria não configurada.';$('lockTimeout').value=String(lockTimeout)}
 async function unlockApp(){
  if(!security.enabled){locked=false;hideLockScreen();return}
  const pinEl=document.getElementById('lockPin');
@@ -494,13 +547,14 @@ function showLockScreen(){
  if(!el){
    el=document.createElement('div');el.id='lockScreen';
    el.style='position:fixed;inset:0;background:rgba(245,248,246,.98);z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;text-align:center';
-   el.innerHTML='<div style="width:min(360px,100%);background:#fff;border:1px solid #dce6e0;border-radius:18px;padding:24px"><h2 style="margin-top:0">Meu Controle Financeiro</h2><p class="muted">Digite seu PIN para entrar.</p><input id="lockPin" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password" placeholder="PIN de 4 a 8 números" style="width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #dce6e0;border-radius:12px;font-size:20px;text-align:center"><p id="lockError" style="min-height:20px;color:#b42318;margin:4px 0 10px"></p><button class="btn primary" type="button" onclick="unlockApp()">Desbloquear</button></div>';
+   el.innerHTML='<div style="width:min(360px,100%);background:#fff;border:1px solid #dce6e0;border-radius:18px;padding:24px"><h2 style="margin-top:0">Meu Controle Financeiro</h2><p class="muted">Desbloqueie com biometria ou digite seu PIN.</p><button id="lockBiometricBtn" class="btn primary" type="button" style="display:none;width:100%;margin:10px 0" onclick="unlockWithBiometric()">🙂 Desbloquear com biometria</button><input id="lockPin" type="password" inputmode="numeric" maxlength="8" autocomplete="current-password" placeholder="PIN de 4 a 8 números" style="width:100%;box-sizing:border-box;margin:12px 0;padding:14px;border:1px solid #dce6e0;border-radius:12px;font-size:20px;text-align:center"><p id="lockError" style="min-height:20px;color:#b42318;margin:4px 0 10px"></p><button class="btn" type="button" onclick="unlockApp()">Desbloquear com PIN</button></div>';
    document.body.appendChild(el);
    const inp=el.querySelector('#lockPin');
    inp.addEventListener('keydown',e=>{if(e.key==='Enter')unlockApp()});
  }
  el.style.display='flex';
- setTimeout(()=>{const inp=document.getElementById('lockPin');if(inp){inp.value='';inp.focus()}},50);
+ const bioBtn=document.getElementById('lockBiometricBtn');if(bioBtn)bioBtn.style.display=security.biometric?'block':'none';
+ setTimeout(()=>{const inp=document.getElementById('lockPin');if(inp){inp.value='';if(!security.biometric)inp.focus()}},50);
 }
 function hideLockScreen(){const el=document.getElementById('lockScreen');if(el)el.style.display='none'}
 function logoutApp(){
@@ -1080,6 +1134,17 @@ function updateTypeUI(){
   $('installmentWrap').classList.toggle('hidden',income || $('installmentType').value!=='Parcelada');
   $('accountLabel').textContent=income?'Conta de destino':'Conta utilizada';
   const isRealized=status.value==='Realizado';
+  const recurring=$('recurring');
+  if(isRealized){
+    // Lançamentos realizados não iniciam uma nova série de previsões.
+    // Ao editar um registro antigo já vinculado, preservamos seu vínculo histórico.
+    if(!editingId) recurring.value='Não';
+    recurring.disabled=true;
+    $('recurringWrap').classList.add('hidden');
+  }else{
+    recurring.disabled=false;
+    $('recurringWrap').classList.toggle('hidden',recurring.value!=='Sim');
+  }
   const pay=$('payment').value;
   $('accountWrap').style.display=(!income&&isRealized&&pay!=='Dinheiro'&&pay!=='Cartão de crédito')?'block':'none';
   if(income){ $('payment').value=''; $('cardSelect').value=''; $('installmentType').value='À vista'; }
@@ -1089,7 +1154,7 @@ $('type').onchange=()=>{ const income=$('type').value==='Receita'; $('status').v
 $('status').onchange=()=>updateTypeUI();
 $('dashBox').onchange=()=>{localStorage.setItem(LAST,$('dashBox').value);render()};if($('historySearch'))$('historySearch').addEventListener('input',()=>{historyPage=1;renderHistory()});
 $('value').addEventListener('blur',formatInput);
-$('payment').onchange=()=>{let p=$('payment').value;$('accountWrap').style.display=(p==='Dinheiro'||p==='Cartão de crédito')?'none':'block';$('cardWrap').classList.toggle('hidden',p!=='Cartão de crédito'||$('type').value==='Receita');if(p==='Dinheiro'||p==='Cartão de crédito')$('accountSelect').value='';renderCards();previewInstallments();};$('installmentType').onchange=()=>{$('installmentWrap').classList.toggle('hidden',$('installmentType').value!=='Parcelada');previewParcels()};$('installments').oninput=previewParcels;$('recurring').onchange=()=>$('recurringWrap').classList.toggle('hidden',$('recurring').value!=='Sim');
+$('payment').onchange=()=>{let p=$('payment').value;$('accountWrap').style.display=(p==='Dinheiro'||p==='Cartão de crédito')?'none':'block';$('cardWrap').classList.toggle('hidden',p!=='Cartão de crédito'||$('type').value==='Receita');if(p==='Dinheiro'||p==='Cartão de crédito')$('accountSelect').value='';renderCards();previewInstallments();};$('installmentType').onchange=()=>{$('installmentWrap').classList.toggle('hidden',$('installmentType').value!=='Parcelada');previewParcels()};$('installments').oninput=previewParcels;$('recurring').onchange=()=>updateTypeUI();
 function previewParcels(){let n=parseInt($('installments').value||0),v=parseBR($('value').value);if(n>=2&&Number.isFinite(v))$('parcelPreview').innerHTML=`<p>Prévia: ${n} parcelas de aproximadamente <strong>${money(v/n)}</strong>. A distribuição exata por fatura será integrada no módulo de cartões.</p>`;else $('parcelPreview').innerHTML=''}
 $('date').value=today();
 updateTypeUI();
@@ -1099,7 +1164,7 @@ function showSaveSuccess(message){
   window.scrollTo({top:0,behavior:'smooth'});
   setTimeout(()=>{if(el){el.classList.add('hidden');el.style.background='';el.style.color='';el.style.border='';}},3500);
 }
-$('txForm').onsubmit=e=>{e.preventDefault();try{let v=parseBR($('value').value);if(!Number.isFinite(v)||v<=0){alert('Digite um valor válido, por exemplo 230 ou 230,30.');return}let income=$('type').value==='Receita';if(!income&&$('status').value==='Realizado'&&!$('payment').value){alert('Para uma despesa realizada, selecione a forma de pagamento antes de salvar. Para uma despesa prevista, esse campo pode ficar em branco.');$('payment').focus();return}let rec;try{rec={type:$('type').value,desc:$('desc').value.trim(),party:$('party').value.trim(),value:v,date:$('date').value,box:$('box').value,status:$('status').value,category:(function(){const q=$('category').value.trim();if(!q)return '';const n=q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const syn={'tv':'Assinaturas e streaming','streaming':'Assinaturas e streaming','netflix':'Assinaturas e streaming','mercado':'Supermercado','gasolina':'Combustível','farmacia':'Farmácia','restaurante':'Restaurantes e refeições','internet':'Telefone e internet'};const wanted=syn[n]||q;const a=Array.isArray(data.categories)?data.categories:[];const hit=a.find(c=>sameText(c?.name||c,wanted)&&c?.type===($('type').value));if(q&&!hit){throw new Error('CATEGORY_TYPE_MISMATCH')}return hit?hit.name:''})(),payment:income?'':$('payment').value,accountId:$('accountSelect').value||'',cardId:income?'':$('cardSelect').value||'',installmentType:income?'À vista':$('installmentType').value,installments:income?1:parseInt($('installments').value||1),recurring:$('recurring').value,frequency:$('frequency').value,endDate:$('endDate').value,note:$('note').value.trim()};}catch(err){if(err&&err.message==='CATEGORY_TYPE_MISMATCH'){alert('Selecione uma categoria compatível com o tipo do lançamento.');return}throw err}
+$('txForm').onsubmit=e=>{e.preventDefault();try{let v=parseBR($('value').value);if(!Number.isFinite(v)||v<=0){alert('Digite um valor válido, por exemplo 230 ou 230,30.');return}let income=$('type').value==='Receita';if(!income&&$('status').value==='Realizado'&&!$('payment').value){alert('Para uma despesa realizada, selecione a forma de pagamento antes de salvar. Para uma despesa prevista, esse campo pode ficar em branco.');$('payment').focus();return}let rec;try{rec={type:$('type').value,desc:$('desc').value.trim(),party:$('party').value.trim(),value:v,date:$('date').value,box:$('box').value,status:$('status').value,category:(function(){const q=$('category').value.trim();if(!q)return '';const n=q.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const syn={'tv':'Assinaturas e streaming','streaming':'Assinaturas e streaming','netflix':'Assinaturas e streaming','mercado':'Supermercado','gasolina':'Combustível','farmacia':'Farmácia','restaurante':'Restaurantes e refeições','internet':'Telefone e internet'};const wanted=syn[n]||q;const a=Array.isArray(data.categories)?data.categories:[];const hit=a.find(c=>sameText(c?.name||c,wanted)&&c?.type===($('type').value));if(q&&!hit){throw new Error('CATEGORY_TYPE_MISMATCH')}return hit?hit.name:''})(),payment:income?'':$('payment').value,accountId:$('accountSelect').value||'',cardId:income?'':$('cardSelect').value||'',installmentType:income?'À vista':$('installmentType').value,installments:income?1:parseInt($('installments').value||1),recurring:($('status').value==='Realizado'&&!editingId)?'Não':$('recurring').value,frequency:$('frequency').value,endDate:$('endDate').value,note:$('note').value.trim()};}catch(err){if(err&&err.message==='CATEGORY_TYPE_MISMATCH'){alert('Selecione uma categoria compatível com o tipo do lançamento.');return}throw err}
 if(editingId){
   const old=data.tx.find(t=>t.id===editingId);
   if(!old){alert('Não foi possível localizar o lançamento para edição.');return}
@@ -1212,7 +1277,7 @@ $('saveTxBtn').onclick=()=>{
   form.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}));
 };
 function editTx(id){let t=data.tx.find(x=>x.id===id);if(!t)return;editingId=id;showTab('lancamentos');$('type').value=t.type;$('desc').value=t.desc;$('party').value=partyName(t);$('value').value=Number(t.value).toLocaleString('pt-BR',{minimumFractionDigits:2,maximumFractionDigits:2});$('date').value=t.date;$('box').value=t.box;$('status').value=t.status;$('category').value=t.category||'';$('payment').value=t.payment||'';$('accountSelect').value=t.accountId||'';$('cardSelect').value=t.cardId||'';$('installmentType').value=t.installmentType||'À vista';$('installments').value=t.installments||'';$('recurring').value=t.recurring||'Não';$('frequency').value=t.frequency||'Mensal';$('endDate').value=t.endDate||'';$('note').value=t.note||'';updateTypeUI();$('payment').dispatchEvent(new Event('change'));$('installmentType').dispatchEvent(new Event('change'));$('recurring').dispatchEvent(new Event('change'));$('saveTxBtn').textContent='Salvar alterações';$('cancelEditBtn').classList.remove('hidden');window.scrollTo({top:0,behavior:'smooth'})}
-function cancelEdit(reset=true){editingId=null;$('saveTxBtn').textContent='Salvar lançamento';$('cancelEditBtn').classList.add('hidden');if(reset){$('txForm').reset();$('date').value=today();$('cardWrap').classList.add('hidden');$('installmentWrap').classList.add('hidden');$('recurringWrap').classList.add('hidden')}}$('cancelEditBtn').onclick=()=>cancelEdit();
+function cancelEdit(reset=true){editingId=null;$('saveTxBtn').textContent='Salvar lançamento';$('cancelEditBtn').classList.add('hidden');if(reset){$('txForm').reset();$('date').value=today();$('cardWrap').classList.add('hidden');$('installmentWrap').classList.add('hidden');$('recurringWrap').classList.add('hidden');updateTypeUI()}}$('cancelEditBtn').onclick=()=>cancelEdit();
 function removeTx(id){if(confirm('Excluir este lançamento?')){const old=data.tx.find(t=>t.id===id);if(old&&old.status==='Previsto'){(data.recurring||[]).filter(r=>r.active!==false&&r.box===old.box&&r.type===old.type&&sameText(r.desc,old.desc)).forEach(r=>{if(!Array.isArray(r.skippedDates))r.skippedDates=[];if(!r.skippedDates.includes(old.date))r.skippedDates.push(old.date);});}invalidateInvoiceOverridesForTx(old);if(affectsAccount(old))applyAccountDelta(old.accountId,-signed(old));if(old&&old.recurring==='Sim'){data.recurring=data.recurring.filter(r=>!(r.box===old.box&&r.type===old.type&&sameText(r.desc,old.desc)&&r.startDate===old.date));}data.tx=data.tx.filter(t=>t.id!==id);data.installments=data.installments.filter(p=>p.purchaseId!==id);persist()}}$('boxForm').onsubmit=e=>{e.preventDefault();const input=$('boxName');const n=input.value.trim();if(!n)return;if(data.boxes.some(b=>sameText(b,n))){alert('Esse caixa já existe.');return}data.boxes.push(n);localStorage.setItem(LAST,n);input.value='';persist();alert('Caixa adicionado com sucesso.');};function renameBox(i){
   const old=data.boxes[i];
   if(old==null)return;
